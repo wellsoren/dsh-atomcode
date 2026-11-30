@@ -56,7 +56,28 @@ atomcode login          # 已经装了 AtomCode CLI：插件直接复用它的 a
 | 可用模型     | 上下文、输出上限、是否视觉、推理档位                                     |
 | 操作       | 刷新 / 领取套餐 / 登录 / 退出登录                                  |
 
-数据每 60 秒轮询一次，倒计时每 30 秒刷新；请求只发往本机回环接口 `/api/atomcode/*`。
+数据每 60 秒轮询一次，倒计时每 30 秒刷新；请求只发往本机接口 `/api/atomcode/*`。
+
+## 远程访问（VPN）
+
+`/api/atomcode/*` 默认只让**本机**访问：
+
+- **来源**：回环地址，或者"用 DSH 自己的绑定地址连本机"的请求（`dsh web --host 10.66.66.1` 后在本机打开 `http://10.66.66.1:3080`，对端地址恰好等于绑定地址）；
+- **权威**：`Host` 必须是本机回环或本机网卡地址，`Origin` 必须与 `Host` 同源，浏览器标注 `Sec-Fetch-Site: cross-site` 的一律拒绝。这套规则挡的是 DNS rebinding 和跨站调用，不是"谁在用这台机器"。
+
+所以把 DSH 绑在 VPN 网卡上（WireGuard 的 `10.66.66.1`、Tailscale 的 `100.x`），再从手机或另一台电脑访问时，面板会报 403「拒绝该来源地址」。把对端网段加进插件配置即可：
+
+```yaml
+- id: llm-atomcode
+  name: dsh-atomcode
+  config:
+    allowedPeers:
+      - 10.66.66.0/24      # WireGuard 网段；也可以写单个 IP
+```
+
+`allowedPeers` 只影响 `/api/atomcode/*` 这一组路由（登录态、套餐、用量、排障用的 `chat`），**不影响模型调用**——补全请求走的是插件自己起的 `127.0.0.1` 签名代理。**只填你自己的设备或 VPN 网段**：这些接口能读你的账号信息、能消耗额度、能退出登录。
+
+目前**还不支持**把 DSH 挂在 nginx 之类的反向代理后面：插件要求 `Host` 是本机地址，代理转发时带的是对外域名，会被判成「Host 不是本机地址」。要支持这种部署，得再加一个 `trustedHosts` 之类的配置项（尚未实现）。
 
 ## 已知限制
 
@@ -71,7 +92,7 @@ atomcode login          # 已经装了 AtomCode CLI：插件直接复用它的 a
 ## 隐私
 
 - **凭证不出本机**：`access_token` / `refresh_token` 只存在 `~/.atomcode/auth.toml`，插件不另存副本，也不发往任何第三方；所有出网请求只到 `acs.atomgit.com`、`api.gitcode.com`、`llm-api.atomgit.com`。
-- **回环代理**：只监听 `127.0.0.1`，要求 `Authorization: Bearer <每进程随机口令>`，并校验 `Host`；`/api/atomcode/*` 额外校验来源必须是回环地址。
+- **回环代理**：只监听 `127.0.0.1`，要求 `Authorization: Bearer <每进程随机口令>`，并校验 `Host`；`/api/atomcode/*` 默认只放行本机来源（回环 + DSH 绑定地址），只有显式配置 `allowedPeers` 才对其他网段开放，且始终校验 `Host` 与 `Origin` 同源。
 - **无遥测**：插件不收集、不上报任何使用数据。
 - **仓库干净**：不含真实 token、用户 id、邮箱或绝对路径；测试用 fixture，抓包校验的凭证从环境变量读。`.gitignore` 已排除 `auth.toml` 与抓包日志。
 
