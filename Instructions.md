@@ -123,6 +123,8 @@ atomcode login          # 装过 AtomCode CLI 的话，复用它的 auth.toml �
 | `refreshIntervalMinutes` | `60` | 模型清单刷新间隔（最小 5 分钟） |
 | `clientVersion` | `5.2.7` | 签名盐里用的客户端版本号 |
 | `allowedPeers` | `[]` | 额外允许访问 `/api/atomcode/*` 的对端地址（IP 或 CIDR）；默认只放行本机（回环 + DSH 绑定地址） |
+| `maxRequestImages` | `1` | 单次模型请求最多带几张图；AtomGit 网关硬限制为 1，调大会让带第 2 张图的轮次直接 400 |
+| `imageOffloadCountQuantum` | `1` | 本地图片卸载步长；会被夹紧到 `<= maxRequestImages`，避免整个 provider 注册失败 |
 
 想换端点（比如 `api-ai.gitcode.com`——它不验签、只拦 `atomcode/*` UA）改 `llmBase` 即可。
 
@@ -213,6 +215,31 @@ settings.section   id=dsh-atomcode, order=60   → 设置左侧入口（同一�
 
 ---
 
+## 图片输入与单图预算
+
+图片链路有两道容易混在一起的限制，排查时按顺序看：
+
+1. **附件服务**：pi-ai 适配器只要发现历史里有图片，就要求 provider 提供 `resolveAttachments()`（持久附件服务）；拿不到会直接抛
+   `pi-ai image input requires the durable attachment service`（`UNSUPPORTED_CONTENT`），请求根本不会发出。
+   `createAtomCodeAdapter` 从宿主取 `ctx.get('attachments')`，并用 `resolveImageAttachmentAccess` +
+   `ctx.get('fs')?.processPathFromHostPath` 把附件引用映射成当前工具执行世界里的只读路径。
+   0.3.2 之前这两个依赖都没注入，**任何含图请求必挂**，与模型、网络、登录状态无关。
+2. **网关单图硬限制**：AtomGit 的 OpenAI 兼容层单请求只接受 1 张图，第 2 张会返回
+   `400 ... At most 1 image(s) may be provided in one prompt. (parameter=image)`。
+   `Qwen4-35B-A3B` 不在网关的 fallback map 里，所以不会降级，整轮失败。
+   因此 provider profile 声明 `maxRequestImages: 1` + `imageOffloadCountQuantum: 1`：
+   超出时 pi-ai 抛 `IMAGE_OFFLOAD_REQUIRED`，`@deepseek-ai/dsh-compaction-image-offload`
+   把最旧的图片永久换成带只读路径的占位文本后重试。该插件由 `dsh-base` 默认挂载，无需额外配置。
+
+`resolveImageBudget()` 会把配置里的两个值夹紧为正整数且 `imageOffloadCountQuantum <= maxRequestImages`：
+pi-ai 注册 provider 时对这两个值做硬校验，写错会让整个 `atomcode` 路由注册失败，所以宁可退回 1。
+默认 1/1，**不要为了多图调大**——那只会把第 4 层的网关 400 换回来。
+
+版本边界：附件服务注入从 DSH `0.1.2-rc.1` 起可用；图片计数预算（`maxRequestImages`）从
+DSH `0.2.2-rc.1` 起才被 `dsh-llm-pi-ai` 识别。更老版本图片能发，但多图仍可能撞网关 400。
+
+---
+
 ## 排错
 
 | 现象 | 原因 / 处理 |
@@ -224,6 +251,9 @@ settings.section   id=dsh-atomcode, order=60   → 设置左侧入口（同一�
 | 刷新 token 后 CLI 掉登录 | 正常：AtomGit 会轮换 `refresh_token`，两边共用 `auth.toml`，以最后写入的为准 |
 | 面板点「退出登录」后 CLI 也掉登录 | 预期行为：会删除共用的 `auth.toml`，CLI 需要重新登录；不想影响 CLI 就不要点这个按钮 |
 | 模型列表是空的 | 看 `/api/atomcode/status` 的 `lastError` / `modelsSource`（`server` 还是 `fallback`） |
+| `pi-ai image input requires the durable attachment service`（`UNSUPPORTED_CONTENT`） | 插件 < 0.3.2 没注入附件服务；升级到 0.3.2。若仍出现，检查宿主是否提供 `attachments` 服务（`dsh-base` 默认挂载） |
+| `400 ... At most 1 image(s) may be provided in one prompt` | `maxRequestImages` 被调大，或仍在用 0.3.2 之前的版本；保持默认 1/1，让本地图片卸载生效 |
+| `IMAGE_OFFLOAD_REQUIRED` 直接抛到界面 | 正常应由 `@deepseek-ai/dsh-compaction-image-offload` 接住并重试；确认该插件在 profile 里启用（`dsh-base` 默认有） |
 
 调试日志：设 `DSH_ATOMCODE_DEBUG=1` 启动 DSH，插件会往 stderr 打 `[dsh-atomcode] ...`。
 
@@ -238,7 +268,8 @@ lib/
   codingplan.js  # status-v2 / models-v2 / usage / claim-v2
   catalog.js     # 模型条目规整 + 缓存 + 种子回退
   shim.js        # 127.0.0.1 回环代理：签名后转发 /chat/completions
-  adapter.js     # pi-ai provider `atomcode`
+  image-budget.js # 图片预算：网关单图上限 + 配置夹紧
+  adapter.js     # pi-ai provider `atomcode`（附件服务、图片预算）
   index.js       # 插件入口：注册 adapter、定时刷新、HTTP 路由
   client/
     index.js     # 浏览器半：侧边栏图标 + 主面板（手写 CJS bundle）
@@ -249,6 +280,7 @@ lib/
 ## 已知限制
 
 - 只代理 `/chat/completions`；`/responses`、embeddings、rerank 都还没接。
+- 图片单请求上限固定 1 张（AtomGit 网关硬限制）。单图路由下不要反复 `read_image`：每次读回一张图都会占掉唯一名额，把上一张挤成占位文本；需要多图交叉核对时换用支持多图的 provider。
 - 一个进程一套登录态；多账号轮换没做（AtomCode 官方 CLI 的 `account` 概念也还没搬过来）。
 - 用量/额度只读展示（来自 `status-v2`），不做本地记账。
 - 网关目前把客户端版本算进签名盐，换大版本时需要同步 `clientVersion`（或设 `ATOMCODE_CLIENT_VERSION`）。

@@ -1,6 +1,8 @@
 # dsh-atomcode
 
 > **English** · [简体中文](README.md)
+>
+> Version `0.3.2`; verified on Linux with DSH `0.2.2-rc.5`. Windows has not been re-verified.
 
 A [DeepSeek Harness](https://github.com/deepseek-ai) (DSH) plugin that connects the models in **AtomGit AtomCode CodingPlan** to the chat window — plus a sidebar panel for login state, quota and usage.
 
@@ -17,7 +19,7 @@ A [DeepSeek Harness](https://github.com/deepseek-ai) (DSH) plugin that connects 
 - **Model refresh**: fetched at startup and hourly afterwards; if the service is unreachable the plugin falls back to a built-in seed list, so chat keeps working.
 - **Per-model allowlist**: leave `enabledModels` empty to expose everything, or list the ids you want.
 - **Sidebar panel**: login state, plan, 5-hour quota windows, 60-day daily/per-model usage — with refresh, claim, sign-in and sign-out actions.
-- **Vision and reasoning levels**: `supports_vision` enables image input; `reasoning_effort_levels` maps straight onto DSH thinking levels, and undeclared levels are pinned as unsupported.
+- **Vision and reasoning levels**: `supports_vision` enables image input. The AtomGit gateway accepts at most **one** image per request, so the plugin sends at most one too and replaces older history images with read-only placeholder text before retrying; a turn no longer fails with a blanket 400. `reasoning_effort_levels` maps straight onto DSH thinking levels, and undeclared levels are pinned as unsupported.
 
 ## Installation
 
@@ -80,6 +82,7 @@ A reverse proxy (nginx and friends) is **not supported yet**: the plugin require
 ## Known limitations
 
 - Only `/chat/completions` is proxied; `/responses`, embeddings and rerank are not wired yet.
+- One image per request is the AtomGit gateway's hard limit (`At most 1 image(s)`). Do not raise `maxRequestImages`: a turn carrying a second image would fail with a 400. For multi-image cross-checking, use a provider that supports it (e.g. `dsh-codearts`).
 - Single account: one login state per DSH process, no account rotation.
 - Read-only usage: numbers come from `status-v2` / `usage`; nothing is tallied locally.
 - The signing salt includes the client version, so a major AtomCode release (new algorithm or path) requires bumping `clientVersion` or updating the signer.

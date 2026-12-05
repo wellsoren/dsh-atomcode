@@ -1,6 +1,8 @@
 # dsh-atomcode
 
 > [English](README.en.md) · **简体中文**
+>
+> 当前版本 `0.3.2`；已在 Linux + DSH `0.2.2-rc.5` 验证，Windows 尚未复验。
 
 把 **AtomGit AtomCode CodingPlan** 里的模型接进 [DeepSeek Harness](https://github.com/deepseek-ai)（DSH）。
 
@@ -19,7 +21,7 @@
 - **模型热更新**：启动时拉一次，之后每小时刷新；服务端不可用时回退到内置种子，聊天不受影响。
 - **按模型开关**：`enabledModels` 留空是全开，填了就只暴露列出的模型。
 - **侧边栏面板**：登录态、套餐、5 小时额度窗口、近 60 天按天/分模型用量，支持刷新、领取套餐、登录、退出。
-- **多模态与推理档位**：服务端声明 `supports_vision` 的模型自动开图像输入；`reasoning_effort_levels` 原样映射到 DSH 的思考档位，没声明的档位显式钉成不支持。
+- **多模态与推理档位**：服务端声明 `supports_vision` 的模型自动开图像输入；AtomGit 网关单请求只允许 1 张图，插件在本地按这个上限发送，超出的历史图片自动换成只读占位文本后重试，不会再整轮 400；`reasoning_effort_levels` 原样映射到 DSH 的思考档位，没声明的档位显式钉成不支持。
 
 ## 安装
 
@@ -82,6 +84,7 @@ atomcode login          # 已经装了 AtomCode CLI：插件直接复用它的 a
 ## 已知限制
 
 - 只代理 `/chat/completions`；`/responses`、embeddings、rerank 还没接。
+- 图片单请求上限 1 张：这是 AtomGit 网关的硬限制（`At most 1 image(s)`），不要调大 `maxRequestImages`，否则带第 2 张图的轮次会直接 400。需要多图交叉核对时，换用支持多图的 provider（如 `dsh-codearts`）。
 - 单账号：一个 DSH 进程一套登录态，没有多账号轮换。
 - 用量只读：数据来自 `status-v2` / `usage`，不在本地记账。
 - 签名盐里包含客户端版本：AtomCode 换大版本（改签名算法或路径）时，需要同步 `clientVersion` 或更新签名实现。
