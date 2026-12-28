@@ -2,7 +2,7 @@
 
 > **English** · [简体中文](README.md)
 >
-> Version `0.3.2`; verified on Linux with DSH `0.2.2-rc.5`. Windows has not been re-verified.
+> Version `0.3.3`; verified on Linux with DSH `0.3.0-rc.4`. Windows has not been re-verified.
 
 A [DeepSeek Harness](https://github.com/deepseek-ai) (DSH) plugin that connects the models in **AtomGit AtomCode CodingPlan** to the chat window — plus a sidebar panel for login state, quota and usage.
 
@@ -58,26 +58,26 @@ The **AtomCode** icon in the left rail opens:
 
 Data is polled every 60 seconds and countdowns tick every 30 seconds. Requests only go to the local endpoints `/api/atomcode/*`.
 
-## Remote access (VPN)
+## Remote access (VPN / reverse proxy)
 
 By default `/api/atomcode/*` only serves **this machine**:
 
 - **Peer**: loopback, or a request whose peer address equals DSH's own bind address (after `dsh web --host 10.66.66.1`, a local browser at `http://10.66.66.1:3080` looks exactly like that);
-- **Authority**: `Host` must be a loopback or local NIC address, `Origin` must match `Host`, and anything the browser marks `Sec-Fetch-Site: cross-site` is rejected. These rules stop DNS rebinding and cross-site calls — they are not a statement about who owns the machine.
+- **Authority**: `Host` must be a loopback address, the local bind address, or a trusted authority (automatically inherited from DSH's `--trusted-host` flag, or added via the plugin's `trustedHosts` option). `Origin` must match `Host` (`http`/`https` only), and anything the browser marks `Sec-Fetch-Site: cross-site` is rejected. These rules stop DNS rebinding and cross-site calls — they are not a statement about who owns the machine.
 
-So when DSH is bound to a VPN interface (WireGuard's `10.66.66.1`, Tailscale's `100.x`) and you open the panel from a phone or another computer, it answers 403 "peer address rejected". Add the peer subnet to the plugin config:
+When accessing through a VPN or a reverse proxy, configure only what your deployment needs:
 
 ```yaml
 - id: llm-atomcode
   name: dsh-atomcode
   config:
     allowedPeers:
-      - 10.66.66.0/24      # WireGuard subnet; a single IP works too
+      - 10.66.66.0/24      # WireGuard subnet or single IP (not needed when the proxy is on loopback)
+    trustedHosts:
+      - dsh.example.com    # Only needed when not already passed via DSH --trusted-host (bare host or host:port)
 ```
 
-`allowedPeers` covers only the `/api/atomcode/*` routes (login state, plan, usage, the diagnostic `chat`), **not model calls** — completions go through the plugin's own `127.0.0.1` signing proxy. **List only your own devices or VPN subnet**: these routes can read your account, consume quota and sign you out.
-
-A reverse proxy (nginx and friends) is **not supported yet**: the plugin requires `Host` to be a local address, while a proxy forwards the public hostname and gets rejected as "Host is not a local address". Supporting that deployment needs a `trustedHosts`-style option (not implemented).
+`allowedPeers` and `trustedHosts` cover only the `/api/atomcode/*` routes (login state, plan, usage, the diagnostic `chat`), **not model calls** — completions go through the plugin's own `127.0.0.1` signing proxy. **List only your own devices, VPN subnet, or proxy hostname**: these routes can read your account, consume quota and sign you out. `--public-url` only advertises a URL and never grants trust; malformed `trustedHosts` entries (schemes, paths, wildcards, etc.) are ignored.
 
 ## Known limitations
 

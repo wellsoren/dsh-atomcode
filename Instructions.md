@@ -123,6 +123,7 @@ atomcode login          # 装过 AtomCode CLI 的话，复用它的 auth.toml �
 | `refreshIntervalMinutes` | `60` | 模型清单刷新间隔（最小 5 分钟） |
 | `clientVersion` | `5.2.7` | 签名盐里用的客户端版本号 |
 | `allowedPeers` | `[]` | 额外允许访问 `/api/atomcode/*` 的对端地址（IP 或 CIDR）；默认只放行本机（回环 + DSH 绑定地址） |
+| `trustedHosts` | `[]` | 额外允许访问 `/api/atomcode/*` 的裸 `host` 或 `host:port`；会自动继承 DSH 启动参数 `--trusted-host`（`webStartup.trustedHosts`），非法条目会被忽略并记调试日志 |
 | `maxRequestImages` | `1` | 单次模型请求最多带几张图；AtomGit 网关硬限制为 1，调大会让带第 2 张图的轮次直接 400 |
 | `imageOffloadCountQuantum` | `1` | 本地图片卸载步长；会被夹紧到 `<= maxRequestImages`，避免整个 provider 注册失败 |
 
@@ -135,7 +136,7 @@ atomcode login          # 装过 AtomCode CLI 的话，复用它的 auth.toml �
 全部挂在 DSH 自己的 Web 端口上，默认只接受本机来源，判定分两层（`lib/access.js`）：
 
 - **来源**：对端是回环地址，或等于本次连接的本地地址（`req.socket.localAddress`）——后者就是"用 DSH 自己的绑定地址连本机"：`dsh web --host 10.66.66.1` 时，本机浏览器打开 `http://10.66.66.1:3080` 的对端地址正是 `10.66.66.1`。VPN 里的其他设备默认拒绝，要在配置里 `allowedPeers`（IP / CIDR）显式放行。
-- **权威**：`Host` 必须是本机回环或本机网卡地址，`Origin` 必须与 `Host` 同源，`Sec-Fetch-Site: cross-site` 直接拒绝；`chat` / `probe` 这两个会消耗额度的接口额外要求必须带 `Origin`。
+- **权威**：`Host` 必须是本机回环、本机网卡地址，或受信任主机（合并 `ctx.get('webStartup')?.trustedHosts` 与插件配置 `trustedHosts`；端口无关条目匹配任意端口，带端口条目精确匹配）。`Origin` 必须为 `http`/`https` 且与 `Host` 同源，`Sec-Fetch-Site: cross-site` 直接拒绝；`chat` / `probe` 这两个会消耗额度的接口额外要求必须带 `Origin`。`--public-url` 不授予信任；若反代域名只在 `connection.trustedHosts` 而未通过 `--trusted-host` 传入，需在插件配置 `trustedHosts` 中补充。
 
 这两层分工不同：来源层回答"谁可以来敲"，权威层挡的是 DNS rebinding 与跨站调用。因为这些路由不走 DSH 自己的 `remote.mux` 鉴权，两层都不能省。
 
@@ -293,7 +294,7 @@ lib/
   插件不保存第二份副本，也不往任何第三方服务器发。
 - 回环代理只监听 `127.0.0.1`，且要求 `Authorization: Bearer <每进程随机口令>`；
   `/api/atomcode/*` 路由默认只放行本机来源（回环 + DSH 绑定地址），其他网段必须显式写进
-  `allowedPeers`，且始终校验 `Host` 与 `Origin` 同源。
+  `allowedPeers`；`Host` 默认只接受本机或 DSH `--trusted-host` / 插件 `trustedHosts` 声明的权威名，且始终校验 `Origin`（仅 `http`/`https`）与 `Host` 同源。
 - 仓库里**不含**任何真实 token、用户 id、邮箱或绝对路径：测试全部用 fixture，
   抓包校验脚本的 token 从环境变量读。
 - 别把 `auth.toml`、`capture-log.jsonl` 之类的运行期产物提交进仓库（见 `.gitignore`）。
